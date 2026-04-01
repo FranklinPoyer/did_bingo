@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BINGO</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/babel-standalone/babel.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@500&display=swap');
+        
+        :root { --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 0; font-family: var(--font-sans); background: #ffffff; color: #111111; line-height: 1.5; }
+        .app { max-width: 1280px; margin: 0 auto; min-height: 100vh; padding: 16px; }
+        
+        .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; border-bottom: 2px solid #111111; padding-bottom: 16px; }
+        .bingo-title { font-family: 'Space Grotesk', sans-serif; font-size: clamp(2.5rem, 5vw, 4rem); font-weight: 500; letter-spacing: -2px; color: #111111; }
+        
+        .card { background: #ffffff; border: 3px solid #111111; border-radius: 16px; overflow: hidden; box-shadow: 8px 8px 0 #111111; }
+        .grid-container { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 16px; background: #f8f8f8; }
+        .grid-cell { aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; font-size: clamp(1rem, 2.5vw, 1.5rem); font-weight: 500; border: 2px solid #111111; background: #ffffff; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); position: relative; }
+        .grid-cell.marked { background: #eeeeee; color: #666666; text-decoration: line-through; }
+        .grid-cell.marked::after { content: ''; position: absolute; top: 50%; left: 50%; width: 80%; height: 3px; background: #111111; transform: translate(-50%, -50%) rotate(-45deg); }
+        
+        .bingo-letters { display: flex; gap: 4px; padding: 12px 16px; background: #111111; color: #ffffff; }
+        .bingo-letter { flex: 1; text-align: center; font-size: 1.25rem; font-weight: 600; padding: 8px 4px; border-radius: 8px; }
+        .bingo-letter.completed { background: #ffffff; color: #111111; }
+        
+        .player-header { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #111111; font-weight: 500; }
+        .called-chip { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border: 3px solid #111111; border-radius: 9999px; font-size: 1.25rem; font-weight: 600; background: #ffffff; margin: 4px; }
+        
+        .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 100; }
+        .modal-content { background: white; padding: 32px; border: 3px solid #111; border-radius: 16px; max-width: 420px; width: 90%; box-shadow: 12px 12px 0 #111; }
+        
+        .responsive-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+        
+        button { cursor: pointer; }
+        
+        @media (max-width: 640px) {
+            .grid-cell { font-size: 1.1rem; }
+            .bingo-title { font-size: 2.25rem; }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { createElement, useState, useEffect } = React;
+
+        // ============== FIREBASE CONFIG ==============
+const firebaseConfig = {
+	apiKey: "AIzaSyD6aQ2uST4hSFrzvo6oT3y6PN0ZyHx6W8o",
+  	authDomain: "bingo-game-7fc11.firebaseapp.com",
+  	databaseURL: "https://bingo-game-7fc11-default-rtdb.europe-west1.firebasedatabase.app",
+  	projectId: "bingo-game-7fc11",
+	storageBucket: "bingo-game-7fc11.firebasestorage.app",
+	messagingSenderId: "331423512050",
+	appId: "1:331423512050:web:fd14831314f98b53d3a76b"
+	};
+        // ====================================================================
+
+        // Safe Firebase initialization
+        // Safe Firebase initialization
+        let db = null;
+        try {
+            if (!firebase.apps.length) {
+                firebase.initializeApp(firebaseConfig);
+            }
+            db = firebase.database();
+            console.log("✅ Firebase initialized successfully");
+        } catch (err) {
+            console.error("❌ Firebase initialization failed:", err.message);
+        }
+
+        function App() {
+            const [phase, setPhase] = React.useState('join');
+            const [roomId, setRoomId] = React.useState(null);
+            const [myId, setMyId] = React.useState(null);
+            const [username, setUsername] = React.useState('');
+            const [roomData, setRoomData] = React.useState(null);
+            const [inputValue, setInputValue] = React.useState('');
+            const [message, setMessage] = React.useState('');
+            const [joinCodeInput, setJoinCodeInput] = React.useState('');
+
+            // Generate myId
+            useEffect(() => {
+                if (!myId) {
+                    setMyId('p_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5));
+                }
+            }, []);
+
+            // Listen to room
+            useEffect(() => {
+                if (!roomId || !db) return;
+
+                const roomRef = db.ref(`rooms/${roomId}`);
+                const listener = roomRef.on('value', (snapshot) => {
+                    const data = snapshot.val();
+                    if (data) {
+                        setRoomData(data);
+                        if (data.phase) setPhase(data.phase);
+                    }
+                });
+
+                return () => roomRef.off('value', listener);
+            }, [roomId]);
+
+            const generateRandomGrid = () => {
+                const numbers = Array.from({ length: 25 }, (_, i) => i + 1);
+                numbers.sort(() => Math.random() - 0.5);
+                const grid = [];
+                for (let i = 0; i < 5; i++) {
+                    grid.push(numbers.slice(i * 5, i * 5 + 5));
+                }
+                return grid;
+            };
+
+            const createEmptyMarked = () => Array.from({ length: 5 }, () => Array(5).fill(false));
+
+            const countCompletedLines = (marked) => {
+                let count = 0;
+                
+                // Rows
+                for (let r = 0; r < 5; r++) {
+                    if (marked[r].every(cell => cell)) count++;
+                }
+                
+                // Columns
+                for (let c = 0; c < 5; c++) {
+                    let complete = true;
+                    for (let r = 0; r < 5; r++) {
+                        if (!marked[r][c]) {
+                            complete = false;
+                            break;
+                        }
+                    }
+                    if (complete) count++;
+                }
+                
+                // Main diagonal (top-left to bottom-right)
+                let mainDiag = true;
+                for (let i = 0; i < 5; i++) {
+                    if (!marked[i][i]) {
+                        mainDiag = false;
+                        break;
+                    }
+                }
+                if (mainDiag) count++;
+                
+                // Anti-diagonal (top-right to bottom-left)
+                let antiDiag = true;
+                for (let i = 0; i < 5; i++) {
+                    if (!marked[i][4 - i]) {
+                        antiDiag = false;
+                        break;
+                    }
+                }
+                if (antiDiag) count++;
+                
+                return Math.min(count, 5); // cap at 5 for BINGO
+            };
+            const createRoom = async () => {
+                if (!username.trim() || !db) {
+                    setMessage('Enter username and check Firebase config');
+                    return;
+                }
+                const newRoomId = Math.random().toString(36).substring(2, 8).toUpperCase();
+                const newPlayer = {
+                    id: myId,
+                    name: username.trim(),
+                    grid: generateRandomGrid(),
+                    marked: createEmptyMarked(),
+                    progress: 0
+                };
+
+                try {
+                    await db.ref(`rooms/${newRoomId}`).set({
+                        phase: 'waiting',
+                        players: { [myId]: newPlayer },
+                        calledNumbers: [],
+                        currentTurnIndex: 0,
+                        winner: null,
+                        createdAt: Date.now()
+                    });
+                    setRoomId(newRoomId);
+                    setPhase('waiting');
+                } catch (err) {
+                    setMessage('Error creating room: ' + err.message);
+                }
+            };
+
+            const joinRoom = async () => {
+                if (!username.trim() || !joinCodeInput.trim() || !db) {
+                    setMessage('Enter username and room code');
+                    return;
+                }
+                const code = joinCodeInput.trim().toUpperCase();
+                try {
+                    const snapshot = await db.ref(`rooms/${code}`).once('value');
+                    const data = snapshot.val();
+                    if (!data) {
+                        setMessage('Room not found');
+                        return;
+                    }
+                    if (Object.keys(data.players || {}).length >= 4) {
+                        setMessage('Room is full');
+                        return;
+                    }
+
+                    const newPlayer = {
+                        id: myId,
+                        name: username.trim(),
+                        grid: generateRandomGrid(),
+                        marked: createEmptyMarked(),
+                        progress: 0
+                    };
+
+                    await db.ref(`rooms/${code}/players/${myId}`).set(newPlayer);
+                    setRoomId(code);
+                    setPhase('waiting');
+                } catch (err) {
+                    setMessage('Error joining: ' + err.message);
+                }
+            };
+
+            const startGame = async () => {
+                if (!roomData || !db) return;
+                const playersObj = roomData.players || {};
+                if (Object.keys(playersObj).length < 2) return;
+
+                const playersArray = Object.values(playersObj);
+                const updatedPlayers = {};
+                playersArray.forEach(p => {
+                    updatedPlayers[p.id] = {
+                        ...p,
+                        marked: createEmptyMarked(),
+                        progress: 0
+                    };
+                });
+
+                try {
+                    await db.ref(`rooms/${roomId}`).update({
+                        phase: 'playing',
+                        players: updatedPlayers,
+                        calledNumbers: [],
+                        currentTurnIndex: Math.floor(Math.random() * playersArray.length),
+                        winner: null
+                    });
+                } catch (err) {
+                    console.error(err);
+                }
+            };
+
+            const handleCallNumber = async (e) => {
+                e.preventDefault();
+                if (!roomData || phase !== 'playing' || !db) return;
+
+                const playersArray = Object.values(roomData.players || {});
+                const currentIndex = roomData.currentTurnIndex || 0;
+                const currentPlayerId = playersArray[currentIndex] ? playersArray[currentIndex].id : null;
+
+                if (currentPlayerId !== myId) {
+                    setMessage("It's not your turn!");
+                    return;
+                }
+
+                const num = parseInt(inputValue);
+                if (isNaN(num) || num < 1 || num > 25) {
+                    setMessage('Number must be 1–25');
+                    return;
+                }
+                if ((roomData.calledNumbers || []).includes(num)) {
+                    setMessage('Already called');
+                    return;
+                }
+
+                let newCalled = [...(roomData.calledNumbers || []), num];
+                let updatedPlayers = JSON.parse(JSON.stringify(roomData.players || {}));
+
+                Object.keys(updatedPlayers).forEach(pid => {
+                    const player = updatedPlayers[pid];
+                    let newMarked = player.marked.map(row => [...row]);
+                    let changed = false;
+
+                    for (let r = 0; r < 5; r++) {
+                        for (let c = 0; c < 5; c++) {
+                            if (player.grid[r][c] === num) {
+                                newMarked[r][c] = true;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (changed) {
+                        const newProgress = countCompletedLines(newMarked);
+                        updatedPlayers[pid] = { ...player, marked: newMarked, progress: newProgress };
+                    }
+                });
+
+                const winningPlayer = Object.values(updatedPlayers).find(p => p.progress >= 5);
+
+                const updateData = {
+                    calledNumbers: newCalled,
+                    players: updatedPlayers,
+                    currentTurnIndex: (currentIndex + 1) % Object.keys(updatedPlayers).length
+                };
+
+                if (winningPlayer) {
+                    updateData.phase = 'ended';
+                    updateData.winner = winningPlayer;
+                }
+
+                try {
+                    await db.ref(`rooms/${roomId}`).update(updateData);
+                    setInputValue('');
+                    setMessage('');
+                } catch (err) {
+                    console.error(err);
+                }
+            };
+
+            const newRound = async () => {
+                if (!roomData || !db) return;
+                const playersArray = Object.values(roomData.players || {});
+                const freshPlayers = {};
+                playersArray.forEach(p => {
+                    freshPlayers[p.id] = {
+                        ...p,
+                        grid: generateRandomGrid(),
+                        marked: createEmptyMarked(),
+                        progress: 0
+                    };
+                });
+
+                await db.ref(`rooms/${roomId}`).update({
+                    phase: 'playing',
+                    players: freshPlayers,
+                    calledNumbers: [],
+                    currentTurnIndex: Math.floor(Math.random() * playersArray.length),
+                    winner: null
+                });
+            };
+
+            const leaveRoom = async () => {
+                if (roomId && myId && db) {
+                    await db.ref(`rooms/${roomId}/players/${myId}`).remove();
+                }
+                setRoomId(null);
+                setRoomData(null);
+                setPhase('join');
+                setJoinCodeInput('');
+            };
+
+            // Get my own player data
+            const myPlayer = roomData && roomData.players && roomData.players[myId] 
+                ? roomData.players[myId] 
+                : null;
+
+            const playersArray = roomData ? Object.values(roomData.players || {}) : [];
+            let currentTurnPlayer = null;
+            if (roomData && phase === 'playing') {
+                const idx = roomData.currentTurnIndex || 0;
+                currentTurnPlayer = playersArray[idx] || null;
+            }
+
+            const PlayerCard = ({ player, isCurrentTurn }) => {
+                const letters = ['B', 'I', 'N', 'G', 'O'];
+                return createElement('div', { className: 'card' },
+                    createElement('div', { className: 'player-header' },
+                        createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '12px' } },
+                            createElement('div', {
+                                style: { width: '28px', height: '28px', background: isCurrentTurn ? '#111111' : '#eeeeee', color: isCurrentTurn ? '#ffffff' : '#111111', borderRadius: '9999px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '14px', fontWeight: '600' }
+                            }, isCurrentTurn ? '★' : '○'),
+                            createElement('span', { style: { fontSize: '1.25rem', fontWeight: '600' } }, player.name)
+                        ),
+                        createElement('div', { className: 'bingo-letters', style: { padding: '6px 12px', borderRadius: '9999px', gap: '2px', background: '#111111', color: '#fff' } },
+                            letters.map((letter, i) => createElement('div', {
+                                key: i,
+                                className: `bingo-letter ${i < (player.progress || 0) ? 'completed' : ''}`,
+                                style: { fontSize: '14px', padding: '2px 6px', minWidth: '28px' }
+                            }, letter))
+                        )
+                    ),
+                    createElement('div', { className: 'grid-container' },
+                        player.grid.flatMap((row, r) =>
+                            row.map((num, c) => {
+                                const marked = player.marked ? player.marked[r][c] : false;
+                                return createElement('div', {
+                                    key: `${r}-${c}`,
+                                    className: `grid-cell ${marked ? 'marked' : ''}`
+                                }, num);
+                            })
+                        )
+                    )
+                );
+            };
+
+            return createElement('div', { className: 'app' },
+                createElement('div', { className: 'header' },
+                    createElement('div', { className: 'bingo-title' }, 'BINGO'),
+                    roomId && createElement('button', { onClick: leaveRoom, style: { padding: '8px 16px', background: '#eee', border: '2px solid #111', borderRadius: '9999px' } }, 'Leave')
+                ),
+
+                // Join screen
+                phase === 'join' && createElement('div', { style: { maxWidth: '420px', margin: '80px auto', textAlign: 'center' } },
+                    createElement('h1', { style: { fontSize: '2.5rem' } }, 'Multiplayer Bingo'),
+                    createElement('input', {
+                        type: 'text', placeholder: 'Your username', value: username,
+                        onChange: e => setUsername(e.target.value),
+                        style: { width: '100%', padding: '16px', fontSize: '1.25rem', marginBottom: '16px', border: '3px solid #111', borderRadius: '9999px' }
+                    }),
+                    createElement('div', { style: { display: 'flex', gap: '12px', marginBottom: '16px' } },
+                        createElement('button', { onClick: createRoom, style: { flex: 1, padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: '9999px', fontWeight: '600' } }, 'Create Room'),
+                        createElement('button', { onClick: joinRoom, style: { flex: 1, padding: '16px', background: '#111', color: '#fff', border: 'none', borderRadius: '9999px', fontWeight: '600' } }, 'Join Room')
+                    ),
+                    createElement('input', {
+                        type: 'text', placeholder: 'ROOM CODE', value: joinCodeInput,
+                        onChange: e => setJoinCodeInput(e.target.value.toUpperCase()),
+                        style: { width: '100%', padding: '16px', fontSize: '1.25rem', border: '3px solid #111', borderRadius: '9999px', textTransform: 'uppercase' }
+                    }),
+                    message && createElement('div', { style: { marginTop: '16px', color: '#c00', fontWeight: '500' } }, message)
+                ),
+
+                // Waiting screen
+                phase === 'waiting' && roomData && createElement('div', { style: { textAlign: 'center' } },
+                    createElement('div', { style: { fontSize: '1.8rem', marginBottom: '8px' } }, `Room: ${roomId}`),
+                    createElement('div', { style: { marginBottom: '32px', color: '#666' } }, 'Share this code with friends'),
+                    playersArray.map(p => createElement('div', {
+                        key: p.id,
+                        style: { padding: '12px', background: '#f8f8f8', border: '2px solid #111', borderRadius: '12px', marginBottom: '8px', fontSize: '1.25rem' }
+                    }, p.name + (p.id === myId ? ' (you)' : ''))),
+                    playersArray.length >= 2 && createElement('button', {
+                        onClick: startGame,
+                        style: { marginTop: '24px', padding: '20px 48px', fontSize: '1.5rem', background: '#111', color: '#fff', border: 'none', borderRadius: '9999px' }
+                    }, 'START GAME')
+                ),
+
+                // PLAYING PHASE - ONLY SHOW YOUR OWN CARD
+                phase === 'playing' && roomData && createElement('div', {},
+                    currentTurnPlayer && createElement('div', {
+                        style: { background: '#111', color: '#fff', padding: '16px', borderRadius: '9999px', marginBottom: '24px', fontSize: '1.4rem', fontWeight: '600', textAlign: 'center' }
+                    }, `It’s ${currentTurnPlayer.name}’s turn →`),
+
+                    // Called numbers
+                    createElement('div', { style: { marginBottom: '24px' } },
+                        createElement('div', { style: { fontWeight: '500', marginBottom: '12px' } }, 'Called Numbers'),
+                        createElement('div', {
+                            style: { display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center', padding: '16px', background: '#f8f8f8', border: '3px solid #111', borderRadius: '16px' }
+                        }, (roomData.calledNumbers || []).length === 0 
+                            ? createElement('div', { style: { color: '#888' } }, 'No numbers yet')
+                            : (roomData.calledNumbers || []).map(n => createElement('div', { key: n, className: 'called-chip' }, n))
+                        )
+                    ),
+
+                    // ONLY YOUR OWN CARD
+                    myPlayer && createElement('div', { style: { maxWidth: '460px', margin: '0 auto 40px auto' } },
+                        createElement('div', { style: { textAlign: 'center', marginBottom: '16px', fontSize: '1.3rem', fontWeight: '600' } }, 
+                            "YOUR CARD"
+                        ),
+                        createElement(PlayerCard, { 
+                            player: myPlayer, 
+                            isCurrentTurn: currentTurnPlayer && currentTurnPlayer.id === myId 
+                        })
+                    ),
+
+                    // Other players (names only)
+                    playersArray.length > 1 && createElement('div', { 
+                        style: { textAlign: 'center', marginBottom: '32px', color: '#666', fontSize: '1.1rem' } 
+                    }, 
+                        "Other players: " + playersArray
+                            .filter(p => p.id !== myId)
+                            .map(p => p.name)
+                            .join(" • ")
+                    ),
+
+                    // Call input - only visible on your turn
+                    currentTurnPlayer && currentTurnPlayer.id === myId && createElement('div', {
+                        style: { marginTop: '48px', padding: '24px', background: '#f8f8f8', border: '3px solid #111', borderRadius: '16px' }
+                    },
+                        createElement('form', { onSubmit: handleCallNumber, style: { display: 'flex', gap: '12px' } },
+                            createElement('input', {
+                                type: 'number', min: '1', max: '25',
+                                value: inputValue,
+                                onChange: e => setInputValue(e.target.value),
+                                placeholder: 'Enter 1–25',
+                                style: { flex: 1, padding: '20px', fontSize: '1.5rem', border: '3px solid #111', borderRadius: '9999px', textAlign: 'center' }
+                            }),
+                            createElement('button', {
+                                type: 'submit',
+                                style: { padding: '0 48px', fontSize: '1.5rem', background: '#111', color: '#fff', border: 'none', borderRadius: '9999px' }
+                            }, 'CALL')
+                        ),
+                        message && createElement('div', { style: { marginTop: '12px', color: '#c00' } }, message)
+                    )
+                ),
+
+                // Ended screen
+                phase === 'ended' && roomData && roomData.winner && createElement('div', {
+                    style: { textAlign: 'center', padding: '48px', background: '#111', color: '#fff', borderRadius: '24px', margin: '40px 0' }
+                },
+                    createElement('div', { style: { fontSize: '6rem' } }, '🎉'),
+                    createElement('div', { style: { fontSize: '3rem', fontWeight: '600' } }, roomData.winner.name + ' WINS!'),
+                    createElement('div', { style: { fontSize: '1.8rem', margin: '16px 0' } }, 'BINGO'),
+                    createElement('div', { style: { display: 'flex', gap: '16px', justifyContent: 'center', flexWrap: 'wrap' } },
+                        createElement('button', { onClick: newRound, style: { padding: '20px 40px', background: '#fff', color: '#111', border: '3px solid #111', borderRadius: '9999px' } }, 'New Round'),
+                        createElement('button', { onClick: leaveRoom, style: { padding: '20px 40px', background: 'transparent', color: '#fff', border: '3px solid #fff', borderRadius: '9999px' } }, 'Back')
+                    )
+                )
+            );
+        }
+
+        // Render with fallback
+        try {
+            const root = ReactDOM.createRoot(document.getElementById('root'));
+            root.render(createElement(React.StrictMode, null, createElement(App)));
+            console.log("✅ App rendered successfully");
+        } catch (err) {
+            console.error("❌ Render failed:", err);
+            document.getElementById('root').innerHTML = `<div style="padding:40px;color:red;">Render error: ${err.message}<br><br>Check console (F12)</div>`;
+        }
+    </script>
+</body>
+</html>
